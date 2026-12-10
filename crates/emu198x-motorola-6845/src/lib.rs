@@ -310,8 +310,9 @@ impl Crtc6845 {
         // HSYNC generation
         // The original Motorola datasheet says zero suppresses HSYNC. The
         // HD6845S datasheet calls zero unprogrammable; we retain suppression
-        // for that unsupported setting. See the primary sources in
-        // `198x/reference/by-topic/crtc-6845/`.
+        // for that unsupported setting. See the MC6845 CRT Controller (CRTC)
+        // data sheet (Motorola Semiconductor Products, 1977) and the
+        // HD6845R/HD6845S CRT Controller (CRTC) data sheet (Hitachi America, 1987).
         if self.hsync {
             self.hsync_counter += 1;
             if self.hsync_counter >= h_sync_width {
