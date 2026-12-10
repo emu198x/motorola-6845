@@ -106,6 +106,12 @@ These are places where I don't know that the crate is right.
   correction has to avoid applying it twice.
   ([emu198x#166](https://github.com/emu198x/emu198x/issues/166))
 
+## Notes
+
+- [Registers, timing and the evidence behind them](https://github.com/emu198x/motorola-6845/blob/main/notes/6845.md):
+  the 6845 and HD6845S register map, the sources, and what the crate does
+  and does not implement.
+
 ## Reporting a difference from real hardware
 
 Open an issue on
