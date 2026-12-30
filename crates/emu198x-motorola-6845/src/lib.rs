@@ -287,14 +287,11 @@ impl Crtc6845 {
 
         // Horizontal counter
         let h_total = self.regs[0];
-        let h_displayed = self.regs[1];
         let h_sync_pos = self.regs[2];
         let h_sync_width = self.regs[3] & 0x0F;
 
         // Display enable: active when both H and V are in displayed area
-        let h_visible = self.h_counter < h_displayed;
-        let v_visible = self.v_counter < self.regs[6];
-        self.display_enable = h_visible && v_visible && !self.in_v_adjust;
+        self.display_enable = self.in_displayed_area();
 
         // Latch the address for the character displayed this clock, then
         // advance the counter ready for the next one.
@@ -342,6 +339,75 @@ impl Crtc6845 {
         new_frame
     }
 
+    /// Advances `ticks` character clocks, exactly as that many calls to
+    /// [`tick`](Self::tick) would. Returns whether a frame ended in any of
+    /// them.
+    pub fn run(&mut self, mut ticks: u32) -> bool {
+        let mut new_frame = false;
+        while ticks != 0 {
+            let steady = self.steady_ticks().min(ticks);
+            if steady < 2 {
+                new_frame |= self.tick();
+                ticks -= 1;
+                continue;
+            }
+            // At most 255, the distance between two events on one line.
+            let count = steady as u8;
+            self.display_enable = self.in_displayed_area();
+            if self.display_enable {
+                self.ma_output = self.ma.wrapping_add(u16::from(count) - 1) & 0x3FFF;
+                self.ma = self.ma.wrapping_add(u16::from(count)) & 0x3FFF;
+            }
+            if self.hsync {
+                self.hsync_counter += count;
+            }
+            self.h_counter += count;
+            self.cursor_active = self.cursor_visible();
+            ticks -= steady;
+        }
+        new_frame
+    }
+
+    /// How many of the coming ticks leave `vsync` alone and don't end the
+    /// frame, if no register is written. There may be more.
+    #[must_use]
+    pub fn ticks_without_vertical_change(&self) -> u32 {
+        let to_line_end = u32::from(self.regs[0].saturating_sub(self.h_counter));
+        if self.in_v_adjust {
+            return to_line_end;
+        }
+        // The lines that can end by only counting the next raster.
+        let mut lines = self.last_raster().saturating_sub(self.ra);
+        if self.vsync {
+            let left = self.vsync_width().saturating_sub(self.vsync_counter);
+            lines = lines.min(left.saturating_sub(1));
+        }
+        to_line_end + u32::from(lines) * (u32::from(self.regs[0]) + 1)
+    }
+
+    /// How many of the coming ticks only move along the line: the display
+    /// enable and HSYNC hold their levels and the line doesn't end.
+    fn steady_ticks(&self) -> u32 {
+        let h = self.h_counter;
+        let mut ticks = self.regs[0].saturating_sub(h);
+        if h < self.regs[1] {
+            ticks = ticks.min(self.regs[1] - h);
+        }
+        let hsync_width = self.regs[3] & 0x0F;
+        if hsync_width != 0 && h <= self.regs[2] {
+            ticks = ticks.min(self.regs[2] - h);
+        }
+        if self.hsync {
+            let left = hsync_width.saturating_sub(self.hsync_counter);
+            ticks = ticks.min(left.saturating_sub(1));
+        }
+        u32::from(ticks)
+    }
+
+    fn in_displayed_area(&self) -> bool {
+        self.h_counter < self.regs[1] && self.v_counter < self.regs[6] && !self.in_v_adjust
+    }
+
     fn cursor_visible(&self) -> bool {
         if !self.display_enable || self.ma_output != self.cursor_address() {
             return false;
@@ -382,30 +448,40 @@ impl Crtc6845 {
         }
     }
 
-    /// Advance vertical counters at end of each horizontal line.
-    /// Returns true at frame start.
-    fn advance_vertical(&mut self) -> bool {
+    /// The raster count that ends a character row.
+    fn last_raster(&self) -> u8 {
         // In interlace sync and video mode each field scans half of every
         // character row, so the per-field counter ends the row at R9 / 2: the
         // BBC's MODE 7 programs R9 = 18 and gets ten lines a field, 312 a
         // field in all. b-em ends the row at `crtc[9] >> 1` in that mode.
-        let max_scan = if self.interlace_sync_and_video() {
+        if self.interlace_sync_and_video() {
             (self.regs[9] & 0x1F) >> 1
         } else {
             self.regs[9] & 0x1F
-        };
-        let v_total = self.regs[4] & 0x7F;
-        let v_adjust = self.regs[5] & 0x1F;
-        let v_sync_pos = self.regs[7] & 0x7F;
+        }
+    }
+
+    /// How many lines VSYNC lasts.
+    fn vsync_width(&self) -> u8 {
         // MC6845 vertical sync is fixed at 16 scanlines and does not use R3's
         // upper nibble. HD6845S makes that nibble programmable, with zero
         // encoding 16 scanlines.
         let programmed_v_sync_width = (self.regs[3] >> 4) & 0x0F;
-        let v_sync_width = match self.variant {
+        match self.variant {
             Crtc6845Variant::Mc6845 => 16,
             Crtc6845Variant::Hd6845s if programmed_v_sync_width == 0 => 16,
             Crtc6845Variant::Hd6845s => programmed_v_sync_width,
-        };
+        }
+    }
+
+    /// Advance vertical counters at end of each horizontal line.
+    /// Returns true at frame start.
+    fn advance_vertical(&mut self) -> bool {
+        let max_scan = self.last_raster();
+        let v_total = self.regs[4] & 0x7F;
+        let v_adjust = self.regs[5] & 0x1F;
+        let v_sync_pos = self.regs[7] & 0x7F;
+        let v_sync_width = self.vsync_width();
 
         // The elapsed line belongs to an already-active pulse. Count it
         // before asserting a new pulse and before any adjust/restart return.
