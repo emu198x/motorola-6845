@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2](https://github.com/emu198x/motorola-6845/compare/emu198x-motorola-6845-v0.1.1...emu198x-motorola-6845-v0.1.2) - 2026-12-30
+
+### Performance
+
+- let the 6845 run many clocks at once
+
 ## [0.1.1] - 2026-12-02
 
 ### Changed
