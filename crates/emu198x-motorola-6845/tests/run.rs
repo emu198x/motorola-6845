@@ -43,7 +43,8 @@ fn write(chips: [&mut Crtc6845; 2], reg: u8, value: u8) {
 
 #[test]
 fn running_matches_ticking() {
-    let (mut frames, mut vsyncs, mut hsyncs, mut cursors, mut held) = (0, 0, 0, 0, 0);
+    let (mut frames, mut vsyncs, mut hsyncs, mut cursors) = (0, 0, 0, 0);
+    let (mut held, mut level) = (0, 0);
     for seed in 1..=400 {
         let mut random = Random(0x9E37_79B1_u32.wrapping_mul(seed));
         let (mut run, mut ticked) = (Crtc6845::new(), Crtc6845::new());
@@ -63,6 +64,10 @@ fn running_matches_ticking() {
             let ticks = 1 + random.below(limit);
             let unchanged = ticked.ticks_without_vertical_change();
             let vsync = ticked.vsync;
+            let steady = ticked.steady_ticks();
+            let (hsync, raster) = (ticked.hsync, ticked.raster_address());
+            let first = ticked.next_memory_address();
+            let mut display = None;
             let mut frame = false;
             for tick in 0..ticks {
                 let ended = ticked.tick();
@@ -71,6 +76,20 @@ fn running_matches_ticking() {
                     assert!(
                         !ended && ticked.vsync == vsync,
                         "seed {seed}, step {step}: changed at {tick} of {unchanged}"
+                    );
+                }
+                if tick < steady {
+                    level += 1;
+                    let enabled = ticked.display_enable;
+                    assert!(
+                        !ended
+                            && *display.get_or_insert(enabled) == enabled
+                            && (ticked.hsync, ticked.vsync, ticked.raster_address())
+                                == (hsync, vsync, raster)
+                            && (!enabled
+                                || ticked.memory_address()
+                                    == (first.wrapping_add(tick as u16) & 0x3FFF)),
+                        "seed {seed}, step {step}: not steady at {tick} of {steady}"
                     );
                 }
                 frame |= ended;
@@ -88,7 +107,12 @@ fn running_matches_ticking() {
         }
     }
     assert!(
-        frames > 1_000 && vsyncs > 10_000 && hsyncs > 10_000 && cursors > 1_000 && held > 100_000,
-        "too little happened: {frames} {vsyncs} {hsyncs} {cursors} {held}"
+        frames > 1_000
+            && vsyncs > 10_000
+            && hsyncs > 10_000
+            && cursors > 1_000
+            && held > 100_000
+            && level > 50_000,
+        "too little happened: {frames} {vsyncs} {hsyncs} {cursors} {held} {level}"
     );
 }

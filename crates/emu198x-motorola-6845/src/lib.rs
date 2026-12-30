@@ -208,6 +208,15 @@ impl Crtc6845 {
         self.ma_output & 0x3FFF
     }
 
+    /// The address the next displayed character will have, which
+    /// [`Self::memory_address`] shows once that character is out. A host that
+    /// lets the chip fall behind uses it to tell which memory is still to be
+    /// read.
+    #[must_use]
+    pub const fn next_memory_address(&self) -> u16 {
+        self.ma & 0x3FFF
+    }
+
     /// Current raster address output (RA0-RA4, 5-bit).
     ///
     /// Normally this is the scanline counter itself. In interlace sync and
@@ -385,9 +394,13 @@ impl Crtc6845 {
         to_line_end + u32::from(lines) * (u32::from(self.regs[0]) + 1)
     }
 
-    /// How many of the coming ticks only move along the line: the display
-    /// enable and HSYNC hold their levels and the line doesn't end.
-    fn steady_ticks(&self) -> u32 {
+    /// How many of the coming ticks only move along the line, if no register
+    /// is written: they all have the display enable that the first of them
+    /// has, HSYNC and VSYNC hold still, the raster address stays the same and,
+    /// where the display is on, each address is one more than the last. There
+    /// may be more.
+    #[must_use]
+    pub fn steady_ticks(&self) -> u32 {
         let h = self.h_counter;
         let mut ticks = self.regs[0].saturating_sub(h);
         if h < self.regs[1] {
